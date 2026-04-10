@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Reaction Time Task</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Reaction Time Experiment & Analytics</title>
+  <!-- Load Chart.js and the Annotation plugin -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1"></script>
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #f4f7f6; }
+    #welcome, #chart-container { text-align: center; background: white; padding: 40px; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); max-width: 400px; }
+    #chart-container { display: none; width: 80%; max-width: 800px; }
+    #task { display: none; width: 100vw; height: 100vh; background: white; position: relative; overflow: hidden; }
+    #circle { width: 100px; height: 100px; background: #ff4757; border-radius: 50%; position: absolute; display: none; cursor: pointer; transition: transform 0.1s; z-index: 100; }
+    #circle:active { transform: scale(0.9); }
+    input { padding: 12px; margin: 15px 0; width: 80%; border: 1px solid #ddd; border-radius: 6px; }
+    button { padding: 12px 24px; cursor: pointer; background: #2f3542; color: white; border: none; border-radius: 6px; font-weight: bold; }
+    button:hover { background: #57606f; }
+    canvas { margin-top: 20px; max-height: 400px; width: 100% !important; }
+  </style>
+</head>
+<body>
+
+  <!-- Screen 1: Welcome -->
+  <div id="welcome">
+    <h1>Reaction Task</h1>
+    <p>Enter your Participant ID to begin.</p>
+    <input type="text" id="pID" placeholder="Participant ID">
+    <br>
+    <button onclick="startTask()">Start Experiment</button>
+  </div>
+
+  <!-- Screen 2: Task Area -->
+  <div id="task">
+    <div id="circle" onmousedown="handleCircleClick(event)"></div>
+  </div>
+
+  <!-- Screen 3: Results & Comparison -->
+  <div id="chart-container">
+    <h1>Results vs. Community</h1>
+    <p id="status-msg">Submitting and fetching community data...</p>
+    <canvas id="resultsChart"></canvas>
+    <br>
+    <button onclick="resetExperiment()">Restart Task</button>
+  </div>
+
+  <script>
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwGBkmTZ7kgEAvJ7etp5Cmlx5twJWCbhhnOkiStafc-iklVvL31bH6K958HNXJObadE/exec";
+    const TOTAL_TRIALS = 10;
+    let trials = [];
+    let count = 0;
+    let startTime;
+    let participantId;
+    let chartInstance = null;
+
+    function startTask() {
+      participantId = document.getElementById('pID').value.trim() || "RAND_" + Math.random().toString(36).substr(2, 5).toUpperCase();
+      document.getElementById('welcome').style.display = 'none';
+      document.getElementById('task').style.display = 'block';
+      setTimeout(spawnCircle, 800);
+    }
+
+    function spawnCircle() {
+      const circle = document.getElementById('circle');
+      // Calculate random position within screen bounds
+      const x = Math.random() * (window.innerWidth - 120);
+      const y = Math.random() * (window.innerHeight - 120);
+      circle.style.left = x + 'px';
+      circle.style.top = y + 'px';
+      circle.style.display = 'block';
+      startTime = performance.now();
+    }
+
+    function handleCircleClick(e) {
+      e.stopPropagation();
+      const rt = Math.round(performance.now() - startTime);
+      trials.push(rt);
+      document.getElementById('circle').style.display = 'none';
+      count++;
+      
+      // Send data to your Google Apps Script
+      submitTrial(count, rt);
+
+      if (count < TOTAL_TRIALS) {
+        setTimeout(spawnCircle, 500);
+      } else {
+        showVisualization();
+      }
+    }
+
+    async function submitTrial(trialNum, rt) {
+        await fetch(WEB_APP_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          body: JSON.stringify({
+            Participant_ID: participantId,
+            Trial_Number: trialNum,
+            Reaction_Time: rt
+          })
+        });
+    }
+
+    async function showVisualization() {
+      document.getElementById('task').style.display = 'none';
+      document.getElementById('chart-container').style.display = 'block';
+      const userAvg = trials.reduce((a, b) => a + b, 0) / trials.length;
+      
+      try {
+        const response = await fetch(WEB_APP_URL);
+        const rawHistoricalData = await response.json();
+        // Flatten and clean the data from the sheet columns
+        const cleanData = rawHistoricalData.flat().map(Number).filter(n => !isNaN(n) && n > 0);
+        
+        // Show actual data if available, otherwise use a placeholder set
+        const finalData = cleanData.length > 0 ? cleanData : [300, 350, 400, 450, 500];
+        renderChart(finalData, userAvg);
+        document.getElementById('status-msg').innerText = "Your average: " + Math.round(userAvg) + "ms";
+      } catch (err) {
+        console.error("Data error:", err);
+        document.getElementById('status-msg').innerText = "Average: " + Math.round(userAvg) + "ms";
+        renderChart([300, 350, 400, 450, 500], userAvg);
+      }
+    }
+
+    function renderChart(data, userAvg) {
+      const ctx = document.getElementById('resultsChart').getContext('2d');
+      if (chartInstance) chartInstance.destroy();
+
+      const binSize = 50;
+      const minData = Math.min(...data, userAvg);
+      const maxData = Math.max(...data, userAvg);
+      const startBin = Math.floor(minData / binSize) * binSize;
+      const endBin = Math.ceil(maxData / binSize) * binSize;
+      
+      const labels = [];
+      const counts = [];
+      for (let b = startBin; b <= endBin; b += binSize) {
+          labels.push(b + "ms");
+          counts.push(data.filter(val => val >= b && val < b + binSize).length);
+      }
+      
+      // Calculate where to place the vertical line
+      const userIndex = (userAvg - startBin) / binSize;
+
+      chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'Community RTs',
+            data: counts,
+            backgroundColor: 'rgba(52, 152, 219, 0.6)'
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            annotation: {
+              annotations: {
+                line1: {
+                  type: 'line',
+                  xMin: userIndex,
+                  xMax: userIndex,
+                  borderColor: '#ff4757',
+                  borderWidth: 4,
+                  label: {
+                    display: true,
+                    content: 'YOU (' + Math.round(userAvg) + 'ms)',
+                    position: 'start',
+                    backgroundColor: '#ff4757',
+                    color: 'white'
+                  }
+                }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function resetExperiment() {
+      trials = [];
+      count = 0;
+      document.getElementById('chart-container').style.display = 'none';
+      document.getElementById('welcome').style.display = 'block';
+      document.getElementById('pID').value = "";
+      document.getElementById('status-msg').innerText = "Submitting and fetching community data...";
+    }
+  </script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
